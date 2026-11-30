@@ -39,6 +39,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.web.WebAppConfiguration;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import tools.jackson.databind.node.ObjectNode;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -75,6 +76,17 @@ class PetRestControllerV1Tests {
 
     private List<PetDto> pets;
 
+    private String withPetField(PetDto pet, String field, String value) throws Exception {
+        ObjectMapper mapper = new ObjectMapper();
+        ObjectNode json = (ObjectNode) mapper.readTree(mapper.writeValueAsString(pet));
+        if (value == null) {
+            json.putNull(field);
+        } else {
+            json.put(field, value);
+        }
+        return mapper.writeValueAsString(json);
+    }
+
     @BeforeEach
     void initPets() {
         this.mockMvc = MockMvcBuilders.standaloneSetup(petRestControllerV1)
@@ -93,17 +105,8 @@ class PetRestControllerV1Tests {
         petType.id(2)
             .name("dog");
 
-        PetDto pet = new PetDto();
-        pets.add(pet.id(3)
-            .name("Rosy")
-            .birthDate(LocalDate.now())
-            .type(petType));
-
-        pet = new PetDto();
-        pets.add(pet.id(4)
-            .name("Jewel")
-            .birthDate(LocalDate.now())
-            .type(petType));
+        pets.add(new PetDto("Rosy", LocalDate.now(), petType, 3, null, List.of()));
+        pets.add(new PetDto("Jewel", LocalDate.now(), petType, 4, null, List.of()));
     }
 
     @Test
@@ -157,9 +160,9 @@ class PetRestControllerV1Tests {
     @WithMockUser(roles = "OWNER_ADMIN")
     void testUpdatePetSuccess() throws Exception {
         given(this.clinicService.findPetById(3)).willReturn(petMapper.toPet(pets.get(0)));
-        PetDto newPet = pets.get(0);
-        newPet.setName("Rosy I");
         ObjectMapper mapper = new ObjectMapper();
+        PetDto pet = pets.get(0);
+        PetDto newPet = new PetDto("Rosy I", pet.birthDate(), pet.type(), pet.id(), pet.ownerId(), pet.visits());
 
         String newPetAsJSON = mapper.writeValueAsString(newPet);
         this.mockMvc.perform(put("/api/pets/3")
@@ -179,10 +182,7 @@ class PetRestControllerV1Tests {
     @Test
     @WithMockUser(roles = "OWNER_ADMIN")
     void testUpdatePetError() throws Exception {
-        PetDto newPet = pets.get(0);
-        newPet.setName(null);
-        ObjectMapper mapper = new ObjectMapper();
-        String newPetAsJSON = mapper.writeValueAsString(newPet);
+        String newPetAsJSON = withPetField(pets.get(0), "name", null);
 
         this.mockMvc.perform(put("/api/pets/3")
                 .content(newPetAsJSON).accept(MediaType.APPLICATION_JSON_VALUE).contentType(MediaType.APPLICATION_JSON_VALUE))
@@ -199,34 +199,30 @@ class PetRestControllerV1Tests {
     })
     @WithMockUser(roles = "OWNER_ADMIN")
     void testUpdatePetWithInvalidNameShouldReturnBadRequest(String name) throws Exception {
-        PetDto newPet = pets.get(0);
-        newPet.setName(name);
+        String newPetAsJSON = withPetField(pets.get(0), "name", name);
 
-        ObjectMapper mapper = new ObjectMapper();
-        String newPetAsJSON = mapper.writeValueAsString(newPet);
-
-        this.mockMvc.perform(put("/api/pets/3")
+        var result = this.mockMvc.perform(put("/api/pets/3")
                 .content(newPetAsJSON)
                 .accept(MediaType.APPLICATION_JSON_VALUE)
                 .contentType(MediaType.APPLICATION_JSON_VALUE))
-            .andExpect(status().isBadRequest())
-            .andExpect(jsonPath("$.title").value("MethodArgumentNotValidException"))
-            .andExpect(jsonPath("$.schemaValidationErrors[0].field").value("name"));
+            .andExpect(status().isBadRequest());
+        if (name.isEmpty()) {
+            result.andExpect(jsonPath("$.title").value("HttpMessageNotReadableException"));
+        } else {
+            result.andExpect(jsonPath("$.title").value("MethodArgumentNotValidException"))
+                .andExpect(jsonPath("$.schemaValidationErrors[0].field").value("name"));
+        }
     }
 
     @Test
     @WithMockUser(roles = "OWNER_ADMIN")
     void testUpdatePetWithoutBirthDateShouldReturnBadRequest() throws Exception {
-        PetDto newPet = pets.get(0);
-        newPet.setBirthDate(null);
-        ObjectMapper mapper = new ObjectMapper();
-        String newPetAsJSON = mapper.writeValueAsString(newPet);
+        String newPetAsJSON = withPetField(pets.get(0), "birthDate", null);
 
         this.mockMvc.perform(put("/api/pets/3")
                 .content(newPetAsJSON).accept(MediaType.APPLICATION_JSON_VALUE).contentType(MediaType.APPLICATION_JSON_VALUE))
             .andExpect(status().isBadRequest())
-            .andExpect(jsonPath("$.title").value("MethodArgumentNotValidException"))
-            .andExpect(jsonPath("$.schemaValidationErrors[0].field").value("birthDate"));
+            .andExpect(jsonPath("$.title").value("HttpMessageNotReadableException"));
     }
 
     @Test
@@ -234,11 +230,10 @@ class PetRestControllerV1Tests {
     void testUpdatePetWithBlankNameShouldReturnBadRequest() throws Exception {
         given(this.clinicService.findPetById(3)).willReturn(petMapper.toPet(pets.get(0)));
         PetDto pet = pets.get(0);
-        pet.setName("   ");
 
         this.mockMvc.perform(put("/api/pets/3")
                 .contentType(MediaType.APPLICATION_JSON)
-                .content(new ObjectMapper().writeValueAsString(pet)))
+                .content(withPetField(pet, "name", "   ")))
             .andExpect(status().isBadRequest())
             .andExpect(jsonPath("$.schemaValidationErrors[0].field").value("name"));
         verify(this.clinicService, never()).savePet(any());

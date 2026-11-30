@@ -46,6 +46,7 @@ import org.springframework.test.context.web.WebAppConfiguration;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.result.MockMvcResultHandlers;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import tools.jackson.databind.node.ObjectNode;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -116,32 +117,12 @@ class OwnerRestControllerV1Tests {
             .name("dog");
 
         pets = new ArrayList<>();
-        PetDto pet = new PetDto();
-        pets.add(pet.id(3)
-            .name("Rosy")
-            .birthDate(LocalDate.now())
-            .type(petType));
-
-        pet = new PetDto();
-        pets.add(pet.id(4)
-            .name("Jewel")
-            .birthDate(LocalDate.now())
-            .type(petType));
+        pets.add(new PetDto("Rosy", LocalDate.now(), petType, 3, null, List.of()));
+        pets.add(new PetDto("Jewel", LocalDate.now(), petType, 4, null, List.of()));
 
         visits = new ArrayList<>();
-        VisitDto visit = new VisitDto();
-        visit.setId(2);
-        visit.setPetId(pet.getId());
-        visit.setDate(LocalDate.now());
-        visit.setDescription("rabies shot");
-        visits.add(visit);
-
-        visit = new VisitDto();
-        visit.setId(3);
-        visit.setPetId(pet.getId());
-        visit.setDate(LocalDate.now());
-        visit.setDescription("neutered");
-        visits.add(visit);
+        visits.add(new VisitDto(LocalDate.now(), "rabies shot", 2, 4));
+        visits.add(new VisitDto(LocalDate.now(), "neutered", 3, 4));
     }
 
     @ParameterizedTest
@@ -171,12 +152,11 @@ class OwnerRestControllerV1Tests {
         given(this.clinicService.findOwnerById(1)).willReturn(ownerMapper.toOwner(owners.get(0)));
         given(this.clinicService.findPetById(3)).willReturn(petMapper.toPet(pets.get(0)));
         PetDto pet = pets.get(0);
-        pet.setName("   ");
         String path = method.equals("POST") ? "/api/owners/1/pets" : "/api/owners/1/pets/3";
 
         this.mockMvc.perform(request(HttpMethod.valueOf(method), path)
                 .contentType(MediaType.APPLICATION_JSON)
-                .content(new ObjectMapper().writeValueAsString(pet)))
+                .content(withPetField(pet, "name", "   ")))
             .andExpect(status().isBadRequest())
             .andExpect(jsonPath("$.schemaValidationErrors[0].field").value("name"));
         verify(this.clinicService, never()).savePet(any());
@@ -186,11 +166,10 @@ class OwnerRestControllerV1Tests {
     @WithMockUser(roles = "OWNER_ADMIN")
     void testCreateVisitWithBlankDescriptionShouldReturnBadRequest() throws Exception {
         VisitDto visit = visits.get(0);
-        visit.setDescription("   ");
 
         this.mockMvc.perform(post("/api/owners/1/pets/3/visits")
                 .contentType(MediaType.APPLICATION_JSON)
-                .content(new ObjectMapper().writeValueAsString(visit)))
+                .content(withVisitField(visit, "description", "   ")))
             .andExpect(status().isBadRequest())
             .andExpect(jsonPath("$.schemaValidationErrors[0].field").value("description"));
         verify(this.clinicService, never()).saveVisit(any());
@@ -198,14 +177,41 @@ class OwnerRestControllerV1Tests {
 
     private PetDto getTestPetWithIdAndName(final int id, final String name) {
         PetTypeDto petType = new PetTypeDto();
-        PetDto pet = new PetDto();
-        pet.id(id).name(name).birthDate(LocalDate.now()).type(petType.id(2).name("dog")).addVisitsItem(getTestVisitForPet(1));
-        return pet;
+        petType.id(2).name("dog");
+        return new PetDto(name, LocalDate.now(), petType, id, null, List.of(getTestVisitForPet(1)));
     }
 
     private VisitDto getTestVisitForPet(final int id) {
-        VisitDto visit = new VisitDto();
-        return visit.id(id).date(LocalDate.now()).description("test" + id);
+        return new VisitDto(LocalDate.now(), "test" + id, id, 1);
+    }
+
+    private String withPetField(PetDto pet, String field, String value) throws Exception {
+        ObjectMapper mapper = new ObjectMapper();
+        ObjectNode json = (ObjectNode) mapper.readTree(mapper.writeValueAsString(pet));
+        if (value == null) {
+            json.putNull(field);
+        } else {
+            json.put(field, value);
+        }
+        return mapper.writeValueAsString(json);
+    }
+
+    private String withPetTypeField(PetDto pet, String field) throws Exception {
+        ObjectMapper mapper = new ObjectMapper();
+        ObjectNode json = (ObjectNode) mapper.readTree(mapper.writeValueAsString(pet));
+        ((ObjectNode) json.get("type")).putNull(field);
+        return mapper.writeValueAsString(json);
+    }
+
+    private String withVisitField(VisitDto visit, String field, String value) throws Exception {
+        ObjectMapper mapper = new ObjectMapper();
+        ObjectNode json = (ObjectNode) mapper.readTree(mapper.writeValueAsString(visit));
+        if (value == null) {
+            json.putNull(field);
+        } else {
+            json.put(field, value);
+        }
+        return mapper.writeValueAsString(json);
     }
 
     @Test
@@ -405,10 +411,10 @@ class OwnerRestControllerV1Tests {
     void testCreatePetSuccess() throws Exception {
         final Owner owner = ownerMapper.toOwner(owners.get(0));
         given(this.clinicService.findOwnerById(1)).willReturn(owner);
-        PetDto newPet = pets.get(0);
-        newPet.setId(999);
         ObjectMapper mapper = new ObjectMapper();
-        String newPetAsJSON = mapper.writeValueAsString(newPet);
+        PetDto pet = pets.get(0);
+        String newPetAsJSON = mapper.writeValueAsString(
+            new PetDto(pet.name(), pet.birthDate(), pet.type(), 999, pet.ownerId(), pet.visits()));
         System.err.println("--> newPetAsJSON=" + newPetAsJSON);
         this.mockMvc.perform(post("/api/owners/1/pets")
                 .content(newPetAsJSON).accept(MediaType.APPLICATION_JSON_VALUE).contentType(MediaType.APPLICATION_JSON_VALUE))
@@ -418,11 +424,8 @@ class OwnerRestControllerV1Tests {
     @Test
     @WithMockUser(roles = "OWNER_ADMIN")
     void testCreatePetError() throws Exception {
-        PetDto newPet = pets.get(0);
-        newPet.setId(null);
-        newPet.setName(null);
         ObjectMapper mapper = new ObjectMapper();
-        String newPetAsJSON = mapper.writeValueAsString(newPet);
+        String newPetAsJSON = withPetField(pets.get(0), "name", null);
         this.mockMvc.perform(post("/api/owners/1/pets")
                 .content(newPetAsJSON).accept(MediaType.APPLICATION_JSON_VALUE).contentType(MediaType.APPLICATION_JSON_VALUE))
             .andExpect(status().isBadRequest()).andDo(MockMvcResultHandlers.print());
@@ -437,11 +440,7 @@ class OwnerRestControllerV1Tests {
     })
     @WithMockUser(roles = "OWNER_ADMIN")
     void testCreatePetWithInvalidNameShouldReturnBadRequest(String name) throws Exception {
-        PetDto newPet = pets.get(0);
-        newPet.setId(null);
-        newPet.setName(name);
-        ObjectMapper mapper = new ObjectMapper();
-        String newPetAsJSON = mapper.writeValueAsString(newPet);
+        String newPetAsJSON = withPetField(pets.get(0), "name", name);
         this.mockMvc.perform(post("/api/owners/1/pets")
                 .content(newPetAsJSON)
                 .accept(MediaType.APPLICATION_JSON_VALUE)
@@ -454,11 +453,7 @@ class OwnerRestControllerV1Tests {
     @Test
     @WithMockUser(roles = "OWNER_ADMIN")
     void testCreatePetWithoutBirthDateShouldReturnBadRequest() throws Exception {
-        PetDto newPet = pets.get(0);
-        newPet.setId(null);
-        newPet.setBirthDate(null);
-        ObjectMapper mapper = new ObjectMapper();
-        String newPetAsJSON = mapper.writeValueAsString(newPet);
+        String newPetAsJSON = withPetField(pets.get(0), "birthDate", null);
         this.mockMvc.perform(post("/api/owners/1/pets")
                 .content(newPetAsJSON).accept(MediaType.APPLICATION_JSON_VALUE).contentType(MediaType.APPLICATION_JSON_VALUE))
             .andExpect(status().isBadRequest())
@@ -469,10 +464,8 @@ class OwnerRestControllerV1Tests {
     @Test
     @WithMockUser(roles = "OWNER_ADMIN")
     void testCreatePetShouldNotExposeTechnicalDetails() throws Exception {
-        PetDto newPet = pets.get(0);
-        newPet.setId(null);
         ObjectMapper mapper = new ObjectMapper();
-        String newPetAsJSON = mapper.writeValueAsString(newPet);
+        String newPetAsJSON = withPetField(pets.get(0), "id", null);
         String technicalMessage = "could not execute statement; SQL [insert into pets ...]; constraint [fk_pet_owner]";
         given(this.clinicService.findOwnerById(1)).willReturn(ownerMapper.toOwner(owners.get(0)));
         doThrow(new DataIntegrityViolationException(technicalMessage)).when(this.clinicService).savePet(any());
@@ -486,10 +479,8 @@ class OwnerRestControllerV1Tests {
     @Test
     @WithMockUser(roles = "OWNER_ADMIN")
     void testCreatePetWithUnknownOwnerShouldReturnNotFound() throws Exception {
-        PetDto newPet = pets.get(0);
-        newPet.setId(null);
         ObjectMapper mapper = new ObjectMapper();
-        String newPetAsJSON = mapper.writeValueAsString(newPet);
+        String newPetAsJSON = withPetField(pets.get(0), "id", null);
         given(this.clinicService.findOwnerById(1000000)).willReturn(null);
         this.mockMvc.perform(post("/api/owners/1000000/pets")
                 .content(newPetAsJSON).accept(MediaType.APPLICATION_JSON_VALUE).contentType(MediaType.APPLICATION_JSON_VALUE))
@@ -499,11 +490,7 @@ class OwnerRestControllerV1Tests {
     @Test
     @WithMockUser(roles = "OWNER_ADMIN")
     void testCreatePetWithNullTypeShouldReturnBadRequestWithGenericDetail() throws Exception {
-        PetDto newPet = pets.get(0);
-        newPet.setId(null);
-        newPet.setType(null);
-        ObjectMapper mapper = new ObjectMapper();
-        String newPetAsJSON = mapper.writeValueAsString(newPet);
+        String newPetAsJSON = withPetField(pets.get(0), "type", null);
         this.mockMvc.perform(post("/api/owners/1/pets")
                 .content(newPetAsJSON).accept(MediaType.APPLICATION_JSON_VALUE).contentType(MediaType.APPLICATION_JSON_VALUE))
             .andDo(MockMvcResultHandlers.print())
@@ -520,11 +507,10 @@ class OwnerRestControllerV1Tests {
     @Test
     @WithMockUser(roles = "OWNER_ADMIN")
     void testCreatePetWithEmptyTypeNameShouldReturnBadRequestWithGenericDetail() throws Exception {
-        PetDto newPet = pets.get(0);
-        newPet.setId(null);
-        newPet.getType().setName("");
         ObjectMapper mapper = new ObjectMapper();
-        String newPetAsJSON = mapper.writeValueAsString(newPet);
+        ObjectNode json = (ObjectNode) mapper.readTree(mapper.writeValueAsString(pets.get(0)));
+        ((ObjectNode) json.get("type")).put("name", "");
+        String newPetAsJSON = mapper.writeValueAsString(json);
         this.mockMvc.perform(post("/api/owners/1/pets")
                 .content(newPetAsJSON).accept(MediaType.APPLICATION_JSON_VALUE).contentType(MediaType.APPLICATION_JSON_VALUE))
             .andDo(MockMvcResultHandlers.print())
@@ -541,11 +527,10 @@ class OwnerRestControllerV1Tests {
     @Test
     @WithMockUser(roles = "OWNER_ADMIN")
     void testCreatePetWithNullTypeIdShouldReturnBadRequestWithGenericDetail() throws Exception {
-        PetDto newPet = pets.get(0);
-        newPet.setId(null);
-        newPet.getType().setId(null);
         ObjectMapper mapper = new ObjectMapper();
-        String newPetAsJSON = mapper.writeValueAsString(newPet);
+        ObjectNode json = (ObjectNode) mapper.readTree(mapper.writeValueAsString(pets.get(0)));
+        ((ObjectNode) json.get("type")).putNull("id");
+        String newPetAsJSON = mapper.writeValueAsString(json);
         this.mockMvc.perform(post("/api/owners/1/pets")
                 .content(newPetAsJSON).accept(MediaType.APPLICATION_JSON_VALUE).contentType(MediaType.APPLICATION_JSON_VALUE))
             .andDo(MockMvcResultHandlers.print())
@@ -562,10 +547,8 @@ class OwnerRestControllerV1Tests {
     @Test
     @WithMockUser(roles = "OWNER_ADMIN")
     void testCreatePetWithUnexpectedErrorShouldReturnInternalServerErrorWithGenericDetail() throws Exception {
-        PetDto newPet = pets.get(0);
-        newPet.setId(null);
         ObjectMapper mapper = new ObjectMapper();
-        String newPetAsJSON = mapper.writeValueAsString(newPet);
+        String newPetAsJSON = withPetField(pets.get(0), "id", null);
         given(this.clinicService.findOwnerById(1)).willReturn(ownerMapper.toOwner(owners.get(0)));
         doThrow(new IllegalStateException("JDBC timeout while executing insert into pets"))
             .when(this.clinicService).savePet(any());
@@ -599,8 +582,8 @@ class OwnerRestControllerV1Tests {
     @Test
     @WithMockUser(roles = "OWNER_ADMIN")
     void testCreateVisitSuccess() throws Exception {
-        VisitDto newVisit = visits.get(0);
-        newVisit.setId(999);
+        VisitDto visit = visits.get(0);
+        VisitDto newVisit = new VisitDto(visit.date(), visit.description(), 999, visit.petId());
         ObjectMapper mapper = new ObjectMapper();
         String newVisitAsJSON = mapper.writeValueAsString(visitMapper.toVisit(newVisit));
         System.out.println("newVisitAsJSON " + newVisitAsJSON);
@@ -612,11 +595,7 @@ class OwnerRestControllerV1Tests {
     @Test
     @WithMockUser(roles = "OWNER_ADMIN")
     void testCreateVisitWithoutDateShouldReturnBadRequest() throws Exception {
-        VisitDto newVisit = visits.get(0);
-        newVisit.setId(null);
-        newVisit.setDate(null);
-        ObjectMapper mapper = new ObjectMapper();
-        String newVisitAsJSON = mapper.writeValueAsString(newVisit);
+        String newVisitAsJSON = withVisitField(visits.get(0), "date", null);
         this.mockMvc.perform(post("/api/owners/1/pets/1/visits")
                 .content(newVisitAsJSON).accept(MediaType.APPLICATION_JSON_VALUE).contentType(MediaType.APPLICATION_JSON_VALUE))
             .andExpect(status().isBadRequest())
@@ -663,12 +642,12 @@ class OwnerRestControllerV1Tests {
     @WithMockUser(roles = "OWNER_ADMIN")
     void testUpdateOwnersPetSuccess() throws Exception {
         int ownerId = owners.get(0).getId();
-        int petId = pets.get(0).getId();
+        int petId = pets.get(0).id();
         given(this.clinicService.findOwnerById(ownerId)).willReturn(ownerMapper.toOwner(owners.get(0)));
         given(this.clinicService.findPetById(petId)).willReturn(petMapper.toPet(pets.get(0)));
-        PetDto updatedPetDto = pets.get(0);
-        updatedPetDto.setName("Rex");
-        updatedPetDto.setBirthDate(LocalDate.of(2020, 1, 15));
+        PetDto pet = pets.get(0);
+        PetDto updatedPetDto = new PetDto("Rex", LocalDate.of(2020, 1, 15), pet.type(),
+            pet.id(), pet.ownerId(), pet.visits());
         ObjectMapper mapper = new ObjectMapper();
         String updatedPetAsJSON = mapper.writeValueAsString(updatedPetDto);
         this.mockMvc.perform(put("/api/owners/" + ownerId + "/pets/" + petId)
@@ -682,10 +661,10 @@ class OwnerRestControllerV1Tests {
     @WithMockUser(roles = "OWNER_ADMIN")
     void testUpdateOwnersPetOwnerNotFound() throws Exception {
         int ownerId = 0;
-        int petId = pets.get(0).getId();
+        int petId = pets.get(0).id();
         given(this.clinicService.findOwnerById(ownerId)).willReturn(null);
-        PetDto petDto = pets.get(0);
-        petDto.setName("Thor");
+        PetDto pet = pets.get(0);
+        PetDto petDto = new PetDto("Thor", pet.birthDate(), pet.type(), pet.id(), pet.ownerId(), pet.visits());
         ObjectMapper mapper = new ObjectMapper();
         String updatedPetAsJSON = mapper.writeValueAsString(petDto);
         this.mockMvc.perform(put("/api/owners/" + ownerId + "/pets/" + petId)
@@ -701,9 +680,9 @@ class OwnerRestControllerV1Tests {
         int petId = 0;
         given(this.clinicService.findOwnerById(ownerId)).willReturn(ownerMapper.toOwner(owners.get(0)));
         given(this.clinicService.findPetById(petId)).willReturn(null);
-        PetDto petDto = pets.get(0);
-        petDto.setName("Ghost");
-        petDto.setBirthDate(LocalDate.of(2020, 1, 1));
+        PetDto pet = pets.get(0);
+        PetDto petDto = new PetDto("Ghost", LocalDate.of(2020, 1, 1), pet.type(),
+            pet.id(), pet.ownerId(), pet.visits());
         ObjectMapper mapper = new ObjectMapper();
         String updatedPetAsJSON = mapper.writeValueAsString(petDto);
         this.mockMvc.perform(put("/api/owners/" + ownerId + "/pets/" + petId)
@@ -721,13 +700,9 @@ class OwnerRestControllerV1Tests {
     @WithMockUser(roles = "OWNER_ADMIN")
     void testUpdateOwnersPetWithInvalidNameShouldReturnBadRequest(String name) throws Exception {
         int ownerId = owners.get(0).getId();
-        int petId = pets.get(0).getId();
+        int petId = pets.get(0).id();
 
-        PetDto petDto = pets.get(0);
-        petDto.setName(name);
-
-        ObjectMapper mapper = new ObjectMapper();
-        String updatedPetAsJSON = mapper.writeValueAsString(petDto);
+        String updatedPetAsJSON = withPetField(pets.get(0), "name", name);
 
         this.mockMvc.perform(put("/api/owners/" + ownerId + "/pets/" + petId)
                 .contentType(MediaType.APPLICATION_JSON)
@@ -740,11 +715,8 @@ class OwnerRestControllerV1Tests {
     @WithMockUser(roles = "OWNER_ADMIN")
     void testUpdateOwnersPetWithoutBirthDateShouldReturnBadRequest() throws Exception {
         int ownerId = owners.get(0).getId();
-        int petId = pets.get(0).getId();
-        PetDto petDto = pets.get(0);
-        petDto.setBirthDate(null);
-        ObjectMapper mapper = new ObjectMapper();
-        String updatedPetAsJSON = mapper.writeValueAsString(petDto);
+        int petId = pets.get(0).id();
+        String updatedPetAsJSON = withPetField(pets.get(0), "birthDate", null);
         this.mockMvc.perform(put("/api/owners/" + ownerId + "/pets/" + petId)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(updatedPetAsJSON))

@@ -32,6 +32,7 @@ import org.springframework.samples.petclinic.model.Pet;
 import org.springframework.samples.petclinic.model.PetType;
 import org.springframework.samples.petclinic.model.Visit;
 import org.springframework.samples.petclinic.rest.advice.ExceptionControllerAdvice;
+import org.springframework.samples.petclinic.rest.dto.VisitDto;
 import org.springframework.samples.petclinic.service.ClinicService;
 import org.springframework.samples.petclinic.service.clinicService.ApplicationTestConfig;
 import org.springframework.security.test.context.support.WithMockUser;
@@ -40,6 +41,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.web.WebAppConfiguration;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import tools.jackson.databind.node.ObjectNode;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -74,6 +76,17 @@ class VisitRestControllerV1Tests {
     private MockMvc mockMvc;
 
     private List<Visit> visits;
+
+    private String withVisitField(VisitDto visit, String field, String value) throws Exception {
+        ObjectMapper mapper = new ObjectMapper();
+        ObjectNode json = (ObjectNode) mapper.readTree(mapper.writeValueAsString(visit));
+        if (value == null) {
+            json.putNull(field);
+        } else {
+            json.put(field, value);
+        }
+        return mapper.writeValueAsString(json);
+    }
 
     @BeforeEach
     void initVisits(){
@@ -198,11 +211,7 @@ class VisitRestControllerV1Tests {
     @Test
     @WithMockUser(roles="OWNER_ADMIN")
     void testCreateVisitError() throws Exception {
-    	Visit newVisit = visits.get(0);
-    	newVisit.setId(null);
-        newVisit.setDescription(null);
-    	ObjectMapper mapper = new ObjectMapper();
-        String newVisitAsJSON = mapper.writeValueAsString(visitMapper.toVisitDto(newVisit));
+        String newVisitAsJSON = withVisitField(visitMapper.toVisitDto(visits.get(0)), "description", null);
     	this.mockMvc.perform(post("/api/visits")
         		.content(newVisitAsJSON).accept(MediaType.APPLICATION_JSON_VALUE).contentType(MediaType.APPLICATION_JSON_VALUE))
         		.andExpect(status().isBadRequest());
@@ -211,16 +220,11 @@ class VisitRestControllerV1Tests {
     @Test
     @WithMockUser(roles="OWNER_ADMIN")
     void testCreateVisitWithoutDateShouldReturnBadRequest() throws Exception {
-        Visit newVisit = visits.get(0);
-        newVisit.setId(null);
-        newVisit.setDate(null);
-        ObjectMapper mapper = new ObjectMapper();
-        String newVisitAsJSON = mapper.writeValueAsString(visitMapper.toVisitDto(newVisit));
+        String newVisitAsJSON = withVisitField(visitMapper.toVisitDto(visits.get(0)), "date", null);
         this.mockMvc.perform(post("/api/visits")
                 .content(newVisitAsJSON).accept(MediaType.APPLICATION_JSON_VALUE).contentType(MediaType.APPLICATION_JSON_VALUE))
             .andExpect(status().isBadRequest())
-            .andExpect(jsonPath("$.title").value("MethodArgumentNotValidException"))
-            .andExpect(jsonPath("$.schemaValidationErrors[0].field").value("date"));
+            .andExpect(jsonPath("$.title").value("HttpMessageNotReadableException"));
     }
 
     @Test
@@ -247,10 +251,7 @@ class VisitRestControllerV1Tests {
     @Test
     @WithMockUser(roles="OWNER_ADMIN")
     void testUpdateVisitError() throws Exception {
-    	Visit newVisit = visits.get(0);
-        newVisit.setDescription(null);
-    	ObjectMapper mapper = new ObjectMapper();
-        String newVisitAsJSON = mapper.writeValueAsString(visitMapper.toVisitDto(newVisit));
+        String newVisitAsJSON = withVisitField(visitMapper.toVisitDto(visits.get(0)), "description", null);
     	this.mockMvc.perform(put("/api/visits/2")
     		.content(newVisitAsJSON).accept(MediaType.APPLICATION_JSON_VALUE).contentType(MediaType.APPLICATION_JSON_VALUE))
         	.andExpect(status().isBadRequest());
@@ -259,10 +260,7 @@ class VisitRestControllerV1Tests {
     @Test
     @WithMockUser(roles="OWNER_ADMIN")
     void testUpdateVisitWithoutDateShouldReturnBadRequest() throws Exception {
-        Visit newVisit = visits.get(0);
-        newVisit.setDate(null);
-        ObjectMapper mapper = new ObjectMapper();
-        String newVisitAsJSON = mapper.writeValueAsString(visitMapper.toVisitDto(newVisit));
+        String newVisitAsJSON = withVisitField(visitMapper.toVisitDto(visits.get(0)), "date", null);
         this.mockMvc.perform(put("/api/visits/2")
                 .content(newVisitAsJSON).accept(MediaType.APPLICATION_JSON_VALUE).contentType(MediaType.APPLICATION_JSON_VALUE))
             .andExpect(status().isBadRequest())
